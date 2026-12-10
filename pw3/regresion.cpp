@@ -31,7 +31,7 @@ double nadaraya_watson(std::span<const double> x, std::span<const double> y, dou
     return den != 0.0 ? num / den : 0.0;
 }
 
-// Скользящий экзамен (LOO) — только на обучающей выборке
+// Скользящий экзамен (LOO) - только на обучающей выборке
 double loo_mse(std::span<const double> x, 
                std::span<const double> y, 
                double c) noexcept {
@@ -50,7 +50,7 @@ double loo_mse(std::span<const double> x,
     return total / static_cast<double>(x.size());
 }
 
-// MSE на отложенной тестовой выборке
+// MSE на тестовой выборке
 double holdout_mse(std::span<const double> tr_x, std::span<const double> tr_y,
                    std::span<const double> te_x, std::span<const double> te_y,
                    double c) noexcept {
@@ -143,23 +143,33 @@ std::vector<double> logspace(double lo, double hi, int n) {
 
 struct Result { double c; double loo; double test; };
 
-// c выбирается по LOO на train, holdout MSE считается один раз — на test
+// c выбирается по LOO на train, holdout MSE считается один раз - на test
 Result find_best(std::span<const double> tr_x, std::span<const double> tr_y,
                  std::span<const double> te_x, std::span<const double> te_y,
-                 std::span<const double> candidates) {
+                 std::span<const double> candidates,
+                 std::string_view loo_csv_path) {
+    std::ofstream loo_out{std::string(loo_csv_path)};
+    if (!loo_out) {
+        std::cerr << "Не удалось открыть " << loo_csv_path << " для записи\n";
+    }
+    loo_out << "c,loo_mse\n";
+
     Result best{candidates.front(),
                 loo_mse(tr_x, tr_y, candidates.front()),
                 holdout_mse(tr_x, tr_y, te_x, te_y, candidates.front())};
+    loo_out << candidates.front() << ',' << best.loo << '\n';
+
     for (double c : candidates | std::views::drop(1)) {
         const double m = loo_mse(tr_x, tr_y, c);
+        loo_out << c << ',' << m << '\n';
         if (m < best.loo)
             best = {c, m, holdout_mse(tr_x, tr_y, te_x, te_y, c)};
     }
     return best;
 }
 
-// Предсказание для ВСЕХ исходных точек — по модели, обученной только на train.
-// Флаг is_test = 1 для отложенных точек.
+// Предсказание для всех исходных точек по модели, обученной только на train.
+// Флаг is_test = 1 для test точек.
 void save_csv(std::string_view path, const Data& all, const Split& s, double c) {
     std::vector<bool> is_test(all.first.size(), false);
     for (auto i : s.test_idx) is_test[i] = true;
@@ -178,9 +188,10 @@ int main() {
     // ---------- Часть 1: синтетика (1000 точек -> 800 train / 200 test) ----------
     const auto data1  = generate_part1();
     const auto split1 = train_test_split(data1, 0.2, /*seed=*/12345u);
-    const auto cand1  = logspace(0.05, 5.0, 12);
+    const auto cand1  = logspace(0.05, 5.0, 1000);
     const auto best1  = find_best(split1.train.first, split1.train.second,
-                                  split1.test.first,  split1.test.second, cand1);
+                                  split1.test.first,  split1.test.second,
+                                  cand1, "pw3/part1_loo.csv");
     std::cout << "=== Part 1 ===\n"
               << "train = " << split1.train.first.size()
               << ", test = " << split1.test.first.size() << '\n'
@@ -192,9 +203,10 @@ int main() {
     // ---------- Часть 2: автомобили (50 точек -> 40 train / 10 test) ----------
     if (const auto data2 = read_csv("pw3/cars_data.csv")) {
         const auto split2 = train_test_split(*data2, 0.2, /*seed=*/54321u);
-        const auto cand2  = logspace(1'000.0, 100'000.0, 10);
+        const auto cand2  = logspace(1'000.0, 100'000.0, 1000);
         const auto best2  = find_best(split2.train.first, split2.train.second,
-                                      split2.test.first,  split2.test.second, cand2);
+                                      split2.test.first,  split2.test.second,
+                                      cand2, "pw3/part2_loo.csv");
         std::cout << "=== Part 2 ===\n"
                   << "train = " << split2.train.first.size()
                   << ", test = " << split2.test.first.size() << '\n'
